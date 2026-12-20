@@ -1,7 +1,3 @@
-================================================================================
-1. ARCHIVO: src/script.ts (Reemplazar TODO el contenido de src/script.ts)
-================================================================================
-
 import './style.css'
 import * as THREE from 'three'
 import WebGL from 'three/examples/jsm/capabilities/WebGL'
