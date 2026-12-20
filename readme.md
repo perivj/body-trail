@@ -1,4 +1,4 @@
-# Carla Trail
+# Body Trail
 
 [Demo](https://carla-trail.vercel.app/)
 
