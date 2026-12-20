@@ -1,3 +1,7 @@
+================================================================================
+1. ARCHIVO: src/script.ts (Reemplazar TODO el contenido de src/script.ts)
+================================================================================
+
 import './style.css'
 import * as THREE from 'three'
 import WebGL from 'three/examples/jsm/capabilities/WebGL'
@@ -19,22 +23,52 @@ if (WebGL.isWebGL2Available() === false) {
   throw new Error('Your graphics card does not seem to support WebGL 2')
 }
 
+// Estado global controlado desde TouchDesigner
+const audioState = {
+  bass: 0,      // 0 a 1: controla explosion/expansion de cintas y densidad
+  mid: 0,       // 0 a 1: controla estiramiento/viento de la estela
+  high: 0,      // 0 a 1: controla brillo / metalness / velocidad extra
+  speed: 1.0,   // multiplicador base de velocidad de baile
+  animIndex: 2, // 0: FastRun, 1: Dancing, 2: NorthernSoulSpinCombo
+}
+
+declare global {
+  interface Window {
+    setAudio: (bass: number, mid?: number, high?: number) => void
+    setAnim: (index: number) => void
+    setSpeed: (speed: number) => void
+  }
+}
+
+window.setAudio = (bass = 0, mid = 0, high = 0) => {
+  audioState.bass = bass
+  audioState.mid = mid
+  audioState.high = high
+}
+
+window.setSpeed = (speed = 1.0) => {
+  audioState.speed = speed
+}
+
 const webgl = new Experience({
-  clearColor: '#ffd9cf',
   renderer: {
     canvas: document.querySelector('canvas.webgl') as HTMLCanvasElement,
+    alpha: true,
+    premultipliedAlpha: true,
   },
   orbitControls: true,
   stats: isDebug,
-  gui: true,
+  gui: isDebug, // Solo muestra controles si agregas ?debug a la URL
 })
 
-if (webgl.gui) {
-  webgl.gui.close()
-}
+// Fondo transparente real para TouchDesigner
+webgl.renderer.setClearColor(0x000000, 0)
+webgl.scene.background = null
 
 const loadingElement = document.querySelector('.loading') as HTMLDivElement
-loadingElement.style.visibility = 'visible'
+if (loadingElement) {
+  loadingElement.style.visibility = 'visible'
+}
 
 const modelKey = assets.queue('./models/carla.glb', (key) => {
   return assets.loaders.gltfLoader.loadAsync(key)
@@ -46,6 +80,7 @@ assets.loadQueued().then(() => {
    */
   webgl.renderer.toneMapping = THREE.ACESFilmicToneMapping
   webgl.renderer.toneMappingExposure = 3.6
+  webgl.renderer.setClearColor(0x000000, 0)
 
   /**
    * Camera
@@ -60,110 +95,35 @@ assets.loadQueued().then(() => {
   webgl.orbitControls!.maxDistance = 6
   webgl.orbitControls!.minPolarAngle = 0
   webgl.orbitControls!.maxPolarAngle = Math.PI / 2 + 0.15
-  // webgl.orbitControls!.enablePan = false
   webgl.orbitControls!.enableDamping = true
-
-  if (isDebug && webgl.gui) {
-    const clearColor = new THREE.Color(0, 0, 0)
-    webgl.renderer.getClearColor(clearColor)
-    webgl.gui
-      .addColor(
-        {
-          clearColor,
-        },
-        'clearColor'
-      )
-      .onChange((color: THREE.Color) => {
-        webgl.renderer.setClearColor(color)
-      })
-    webgl.gui.add(webgl.renderer, 'toneMapping', {
-      No: THREE.NoToneMapping,
-      Linear: THREE.LinearToneMapping,
-      Reinhard: THREE.ReinhardToneMapping,
-      Cineon: THREE.CineonToneMapping,
-      ACESFilmic: THREE.ACESFilmicToneMapping,
-    })
-    webgl.gui
-      .add(webgl.renderer, 'toneMappingExposure')
-      .min(0.5)
-      .max(10)
-      .step(0.1)
-    webgl.gui
-      .add(webgl.camera, 'fov')
-      .min(20)
-      .max(75)
-      .step(1)
-      .onChange(() => {
-        webgl.camera.updateProjectionMatrix()
-      })
-  }
-
-  /**
-   * Helpers
-   */
-  // webgl.scene.add(new THREE.GridHelper(8))
-  // webgl.scene.add(new THREE.AxesHelper())
-
-  /**
-   * Floor
-   */
-  const shadowMaterial = new THREE.ShadowMaterial({
-    color: new THREE.Color('#3a1412'),
-  })
-  if (isDebug && webgl.gui) {
-    const folder = webgl.gui.addFolder('Floor')
-    folder.addColor(shadowMaterial, 'color').name('shadowColor')
-  }
-  const plane = new THREE.Mesh(new THREE.PlaneGeometry(20, 20), shadowMaterial)
-  plane.rotation.x = -Math.PI / 2
-  plane.receiveShadow = true
-  webgl.scene.add(plane)
 
   addMain()
   addLights()
 
   /**
-   * Toggle animation
+   * Toggle animation con barra espaciadora
    */
-  if (webgl.gui) {
-    const checkbox = webgl.gui
-      .add({ pause: false }, 'pause')
-      .onChange((value: boolean) => {
-        webgl.isAnimationActive = !value
-      })
-    window.addEventListener('keyup', (event) => {
-      if (event.key === ' ') {
-        checkbox.setValue(!checkbox.getValue())
-      }
-    })
-  }
+  window.addEventListener('keyup', (event) => {
+    if (event.key === ' ') {
+      webgl.isAnimationActive = !webgl.isAnimationActive
+    }
+  })
 
   /**
    * Start render loop
    */
   setTimeout(() => {
-    loadingElement.style.visibility = 'hidden'
+    if (loadingElement) {
+      loadingElement.style.visibility = 'hidden'
+    }
     webgl.start()
   }, 500)
 })
 
-/**
- * This demo is implemented in 3 steps.
- * 1. Write SkinnedMesh vertex positions to texture.
- * 2. Save those positions for 60 frames to the texture.
- * 3. Create the triangles geometry, then set the positions and normals with the vertex shader by referencing the texture in step2.
- */
 function addMain() {
   const glbRoot = assets.get<any>(modelKey)
-
-  /**
-   * Create an object that bakes the transformed vertex positions of the SinnedMesh into textures
-   */
   const vertexStore = prepareSkinnedMeshSampler(glbRoot.scene)
 
-  /**
-   * History pass
-   */
   const positionHistoryPass = createHistoryPass({
     numFrames: 60,
     numVertices: vertexStore.numVertices,
@@ -172,45 +132,25 @@ function addMain() {
     srcMap: vertexStore.positionMap,
   })
 
-  /**
-   * AnimationMixer
-   */
   const mixer = new THREE.AnimationMixer(glbRoot.scene)
   mixer.timeScale = 1
-  mixer.clipAction(glbRoot.animations[2]).play()
+  mixer.clipAction(glbRoot.animations[audioState.animIndex]).play()
 
-  if (webgl.gui) {
-    const folder = webgl.gui.addFolder('Animation')
-    const options = {
-      FastRun: 0,
-      Dancing: 1,
-      NorthernSoulSpinCombo: 2,
+  // Funcion global para cambiar de paso de baile desde TouchDesigner
+  window.setAnim = (index: number) => {
+    const safeIndex = Math.max(0, Math.min(glbRoot.animations.length - 1, Math.floor(index)))
+    if (audioState.animIndex !== safeIndex) {
+      audioState.animIndex = safeIndex
+      mixer.stopAllAction()
+      mixer.clipAction(glbRoot.animations[safeIndex]).play()
+      positionHistoryPass.setNeedsReset()
     }
-    folder
-      .add({ animation: 2 }, 'animation', options)
-      .onChange((index: number) => {
-        mixer.stopAllAction()
-        mixer.clipAction(glbRoot.animations[index]).play()
-        positionHistoryPass.setNeedsReset()
-      })
-    folder.add(mixer, 'timeScale').min(0).max(2).step(0.01)
   }
 
   const { geometry: ribbonGeometry, setDrawDensity: setRibbonsDensity } =
     createRibbonsGeometry(vertexStore.geometry, positionHistoryPass.numFrames)
 
-  const drawAmount = { value: 0.5 }
-  setRibbonsDensity(drawAmount.value)
-  if (webgl.gui) {
-    const folder = webgl.gui.addFolder('Performance')
-    folder
-      .add(drawAmount, 'value')
-      .min(0)
-      .max(1)
-      .step(0.01)
-      .name('drawAmount')
-      .onChange(setRibbonsDensity)
-  }
+  setRibbonsDensity(0.55)
 
   const uniforms = {
     uPositionHistoryMap: {
@@ -221,6 +161,9 @@ function addMain() {
         positionHistoryPass.mapWidth,
         positionHistoryPass.mapHeight
       ),
+    },
+    uAudioExplode: {
+      value: 0.0,
     },
   }
 
@@ -236,26 +179,8 @@ function addMain() {
     uniforms,
     customizeRibbonsShader
   )
-  if (webgl.gui) {
-    const folder = webgl.gui.addFolder('Material')
-    folder.add(material, 'metalness').min(0).max(1).step(0.01)
-    folder.add(material, 'roughness').min(0).max(1).step(0.01)
-    folder.add(material, 'envMapIntensity').min(0).max(10).step(0.01)
-  }
-
-  const { material: depthMaterial } = customizeMaterial(
-    new THREE.MeshDepthMaterial({
-      side: THREE.DoubleSide,
-      depthPacking: THREE.RGBADepthPacking,
-    }),
-    uniforms,
-    customizeRibbonsShader
-  )
 
   const mesh = new THREE.Mesh(ribbonGeometry, material)
-  mesh.castShadow = true
-  mesh.receiveShadow = true
-  mesh.customDepthMaterial = depthMaterial
   webgl.scene.add(mesh)
 
   const mouse3D = createMouse3D()
@@ -264,12 +189,30 @@ function addMain() {
   webgl.events.tick.on((deltaTime) => {
     mouse3D.update(deltaTime)
 
+    // 1. Velocidad de baile modulada con el audio
+    mixer.timeScale = audioState.speed + audioState.bass * 0.65
     mixer.update(deltaTime)
     vertexStore.update()
 
+    // 2. Densidad de cintas reactiva al Bass (entre 0.35 y 1.0)
+    const targetDensity = THREE.MathUtils.clamp(0.35 + audioState.bass * 0.65, 0.2, 1.0)
+    setRibbonsDensity(targetDensity)
+
+    // 3. Explosion / expansion de vertices en los golpes de sub-grave
+    uniforms.uAudioExplode.value = THREE.MathUtils.lerp(
+      uniforms.uAudioExplode.value,
+      audioState.bass * 0.18,
+      0.35
+    )
+
+    // 4. Brillo / reflejo reactivo a los agudos (High)
+    material.envMapIntensity = 0.4 + audioState.high * 2.5
+
+    // 5. Estiramiento de la estela reactivo a los medios (Mid)
     const shift = positionHistoryPass.uniforms.uShift.value
     shift.copy(mouse3D.position)
-    shift.multiplyScalar(-0.05 * deltaTime * 60)
+    const windMultiplier = 1.0 + audioState.mid * 2.5
+    shift.multiplyScalar(-0.05 * deltaTime * 60 * windMultiplier)
     shift.y = 0
     positionHistoryPass.update()
 
@@ -282,9 +225,6 @@ function addMain() {
 
 //----------------------------------------------------------
 function prepareSkinnedMeshSampler(model: THREE.Group) {
-  /**
-   * Find the SkinnedMesh
-   */
   let skinnedMesh: THREE.SkinnedMesh = null!
   model.traverse((child) => {
     if (child instanceof THREE.SkinnedMesh) {
@@ -302,11 +242,6 @@ function prepareSkinnedMeshSampler(model: THREE.Group) {
   if (!diffuseMap) throw new Error('diffuseMap not found')
 
   const newGeometry = mergeVertices(skinnedMesh.geometry)
-
-  /**
-   * We want to store the animated vertex positions of the SkinnedMesh
-   * as the render target textures and use them in the next pass.
-   */
   const vertexStore = createVertexStore(newGeometry)
 
   const container = new THREE.Group()
@@ -331,18 +266,8 @@ function prepareSkinnedMeshSampler(model: THREE.Group) {
   }
 }
 
-/**
- * Emulate the Transform Feedback of SkinnedMesh using the render target texture.
- * https://stackoverflow.com/questions/29053870/retrieve-vertices-data-in-three-js
- */
 function createVertexStore(geometry: THREE.BufferGeometry) {
   const numVertices = geometry.attributes.position.count
-
-  /**
-   * Add a vertex attribute to find the 2D coordinates of the fragment
-   * that will store the vertex position.
-   * One vertex corresponds to one fragment.
-   */
   const fragIndices = new Float32Array(numVertices)
   for (let i = 0; i < numVertices; i++) {
     fragIndices[i] = i
@@ -369,12 +294,8 @@ function createVertexStore(geometry: THREE.BufferGeometry) {
 
   const material = new THREE.ShaderMaterial({
     uniforms: {
-      uMapWidth: {
-        value: mapWidth,
-      },
-      uMapHeight: {
-        value: mapHeight,
-      },
+      uMapWidth: { value: mapWidth },
+      uMapHeight: { value: mapHeight },
     },
     vertexShader: skinnedMeshVertexShader,
     fragmentShader: skinnedMeshFragmentShader,
@@ -403,16 +324,9 @@ function createVertexStore(geometry: THREE.BufferGeometry) {
 }
 
 //----------------------------------------------------------
-/**
- * An object that stores the vertex positions for multiple frames as a texture.
- * The shader behaves like a queue or JavaScript's unshift().
- * In addition to rotating the array, the vertex positions are moved for visual effect.
- */
-
 type HistoryPassOptions = {
   numFrames: number
   mapWidth?: number
-
   numVertices: number
   srcMapWidth: number
   srcMapHeight: number
@@ -449,18 +363,10 @@ function createHistoryPass({
   gpuCompute.setVariableDependencies(historyVariable, [historyVariable])
 
   const uniforms = {
-    uMap: {
-      value: srcMap,
-    },
-    uMapSize: {
-      value: new THREE.Vector2(srcMapWidth, srcMapHeight),
-    },
-    uNumFrames: {
-      value: numFrames,
-    },
-    uShift: {
-      value: new THREE.Vector3(),
-    },
+    uMap: { value: srcMap },
+    uMapSize: { value: new THREE.Vector2(srcMapWidth, srcMapHeight) },
+    uNumFrames: { value: numFrames },
+    uShift: { value: new THREE.Vector3() },
   }
   Object.assign(historyVariable.material.uniforms, uniforms)
 
@@ -501,7 +407,6 @@ function createHistoryPass({
       shouldReset = false
       init()
     }
-
     gpuCompute.compute()
   }
 
@@ -515,20 +420,12 @@ function createHistoryPass({
 }
 
 //----------------------------------------------------------
-/**
- * Create triangles for the final rendering.
- * One vertex of a triangle has 3 fragment indices of the position history texture.
- * One is to get its vertex position, the other two are to compute the normal.
- */
 function createRibbonsGeometry(
   srcGeometry: THREE.BufferGeometry,
   numFrames: number
 ) {
   const srcUvs = srcGeometry.attributes.uv.array as Float32Array
-
-  // Randomly picks edges from geometry
   const edgesIndices = getIndicesForRandomEdges(srcGeometry, 0.35).flat()
-  // const edgesIndices = getIndicesForRandomEdges(srcGeometry, 1, 15).flat()
 
   const numEdges = edgesIndices.length / 2
   const numSeguments = numFrames - 1
@@ -553,9 +450,6 @@ function createRibbonsGeometry(
       const u1 = srcUvs[2 * vertexIndex1 + 0]
       const v1 = srcUvs[2 * vertexIndex1 + 1]
 
-      /**
-       * Triangle 1
-       */
       positions[segIndex * 18 + 0] = i0
       positions[segIndex * 18 + 1] = i1
       positions[segIndex * 18 + 2] = i2
@@ -577,9 +471,6 @@ function createRibbonsGeometry(
       uvs[segIndex * 12 + 4] = u0
       uvs[segIndex * 12 + 5] = v0
 
-      /**
-       * Triangle2
-       */
       positions[segIndex * 18 + 9] = i1
       positions[segIndex * 18 + 10] = i3
       positions[segIndex * 18 + 11] = i2
@@ -604,11 +495,6 @@ function createRibbonsGeometry(
   }
 
   const geometry = new THREE.BufferGeometry()
-
-  /**
-   * Although the position attribute is used,
-   * it is actually fragment indices of the position history texture.
-   */
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
   geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
 
@@ -620,9 +506,8 @@ function createRibbonsGeometry(
   }
 
   function setDrawDensity(value: number) {
-    if (drawDensity !== value) {
+    if (Math.abs(drawDensity - value) > 0.005) {
       drawDensity = value
-
       const numStrokes = Math.floor(numEdges * value)
       geometry.setDrawRange(0, numStrokes * numSeguments * 6)
     }
@@ -637,6 +522,7 @@ function customizeRibbonsShader(shader: THREE.Shader) {
 
       uniform sampler2D uPositionHistoryMap;
       uniform vec2 uHistoryMapSize;
+      uniform float uAudioExplode;
 
       vec2 texCoordAt(int index, in vec2 size) {
         return vec2(
@@ -678,7 +564,8 @@ function customizeRibbonsShader(shader: THREE.Shader) {
     /* glsl */ `
       #include <begin_vertex>
 
-      transformed = worldPos0;
+      // Expansion reactiva al audio sobre la normal de la cinta
+      transformed = worldPos0 + objectNormal * uAudioExplode;
     `
   )
 }
@@ -722,3 +609,62 @@ function createMouse3D(lerpFactor = 0.1) {
     smoothPosition.copy(newPosition)
   }
 }
+
+
+================================================================================
+2. ARCHIVO: src/index.html (Dejar limpio sin creditos ni carteles)
+================================================================================
+
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Body Trail</title>
+  </head>
+  <body>
+    <canvas class="webgl"></canvas>
+    <div class="loading"></div>
+  </body>
+</html>
+
+
+================================================================================
+3. ARCHIVO: src/style.css (Asegurar fondo transparente)
+================================================================================
+
+* {
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  overflow: hidden;
+  background: transparent !important;
+}
+
+.webgl {
+  position: fixed;
+  top: 0;
+  left: 0;
+  outline: none;
+  background: transparent !important;
+}
+
+
+================================================================================
+4. TOUCHDESIGNER: Codigo Python para el CHOP Execute DAT (Value Change: On)
+================================================================================
+
+def onValueChange(channel, sampleIndex, val, prev):
+	chop = channel.owner
+	bass = chop['bass'] if chop['bass'] else 0.0
+	mid  = chop['mid']  if chop['mid']  else 0.0
+	high = chop['high'] if chop['high'] else 0.0
+	
+	wb = op('Body_Trail')
+	if wb:
+		wb.par.Javascript = f"if(window.setAudio) window.setAudio({bass:.3f}, {mid:.3f}, {high:.3f});"
+		wb.par.Sendjavascript.pulse()
+	return
