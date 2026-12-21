@@ -176,9 +176,9 @@ function addMain() {
   const { material } = customizeMaterial(
     new THREE.MeshStandardMaterial({
       flatShading: true,
-      metalness: 0.36,
-      roughness: 0.0,
-      envMapIntensity: 0.4,
+      metalness: 0.67,
+      roughness: 1,
+      envMapIntensity: 0,
       map: vertexStore.diffuseMap,
       side: THREE.DoubleSide,
     }),
