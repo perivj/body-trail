@@ -1,6 +1,6 @@
 # Body Trail
 
-[Demo]([https://carla-trail.vercel.app/](https://www.youtube.com/watch?v=poaikwOl6oM))
+[Demo] [[https://carla-trail.vercel.app](https://www.youtube.com/watch?v=poaikwOl6oM)/]())
 
 ## Setup
 
