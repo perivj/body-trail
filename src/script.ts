@@ -45,7 +45,6 @@ const webgl = new Experience({
   renderer: {
     canvas: document.querySelector('canvas.webgl') as HTMLCanvasElement,
     alpha: true,
-    premultipliedAlpha: true,
   },
   orbitControls: true,
   stats: isDebug,
@@ -65,18 +64,24 @@ const modelKey = assets.queue('./models/carla.glb', (key) => {
 })
 
 assets.loadQueued().then(() => {
+  /**
+   * Renderer
+   */
   webgl.renderer.toneMapping = THREE.ACESFilmicToneMapping
   webgl.renderer.toneMappingExposure = 3.6
   webgl.renderer.setClearColor(0x000000, 0)
 
+  /**
+   * Camera
+   */
   webgl.camera.fov = 35
   webgl.camera.near = 0.1
-  webgl.camera.far = 20
+  webgl.camera.far = 15
   webgl.camera.updateProjectionMatrix()
-  webgl.camera.position.set(-4, 0.8, 0)
+  webgl.camera.position.set(-4, 0, 0)
   webgl.orbitControls!.target.y = 1
-  webgl.orbitControls!.minDistance = 0.5
-  webgl.orbitControls!.maxDistance = 12
+  webgl.orbitControls!.minDistance = 1
+  webgl.orbitControls!.maxDistance = 6
   webgl.orbitControls!.minPolarAngle = 0
   webgl.orbitControls!.maxPolarAngle = Math.PI / 2 + 0.15
   webgl.orbitControls!.enableDamping = true
@@ -110,12 +115,18 @@ assets.loadQueued().then(() => {
   addMain()
   addLights()
 
+  /**
+   * Toggle animation
+   */
   window.addEventListener('keyup', (event) => {
     if (event.key === ' ') {
       webgl.isAnimationActive = !webgl.isAnimationActive
     }
   })
 
+  /**
+   * Start render loop
+   */
   setTimeout(() => {
     if (loadingElement) {
       loadingElement.style.visibility = 'hidden'
@@ -153,7 +164,8 @@ function addMain() {
   const { geometry: ribbonGeometry, setDrawDensity: setRibbonsDensity } =
     createRibbonsGeometry(vertexStore.geometry, positionHistoryPass.numFrames)
 
-  setRibbonsDensity(0.5)
+  const drawAmount = { value: 0.5 }
+  setRibbonsDensity(drawAmount.value)
 
   const uniforms = {
     uPositionHistoryMap: {
@@ -164,12 +176,6 @@ function addMain() {
         positionHistoryPass.mapWidth,
         positionHistoryPass.mapHeight
       ),
-    },
-    uNumFrames: {
-      value: positionHistoryPass.numFrames,
-    },
-    uTrailLength: {
-      value: 0.03,
     },
   }
 
@@ -186,14 +192,25 @@ function addMain() {
     customizeRibbonsShader
   )
 
+  const { material: depthMaterial } = customizeMaterial(
+    new THREE.MeshDepthMaterial({
+      side: THREE.DoubleSide,
+      depthPacking: THREE.RGBADepthPacking,
+    }),
+    uniforms,
+    customizeRibbonsShader
+  )
+
   const mesh = new THREE.Mesh(ribbonGeometry, material)
+  mesh.castShadow = true
+  mesh.receiveShadow = true
+  mesh.customDepthMaterial = depthMaterial
   webgl.scene.add(mesh)
 
   const mouse3D = createMouse3D()
   mouse3D.setPosition(new THREE.Vector3(0, 0, 1))
 
   let smoothSpeed = 0.0
-  let smoothTrailLength = 0.03
   const forwardDir = new THREE.Vector3()
   const tangentDir = new THREE.Vector3()
 
@@ -209,22 +226,16 @@ function addMain() {
     const totalEnergy = THREE.MathUtils.clamp(smoothSpeed + audioState.punch * 0.85, 0.0, 2.5)
 
     // 1. Velocidad de baile
-    mixer.timeScale = 0.08 + totalEnergy * 0.9
+    mixer.timeScale = 0.12 + totalEnergy * 0.85
     mixer.update(safeDelta)
     vertexStore.update()
 
-    // 2. Giro de camara mediante OrbitControls
+    // 2. Giro de camara libre + audiorreactivo
     if (webgl.orbitControls) {
       webgl.orbitControls.autoRotateSpeed = 0.2 + totalEnergy * 6.5
     }
 
-    // 3. Longitud de estela continua (efecto acordeon sin cortar triangulos)
-    const targetTrail = THREE.MathUtils.clamp(0.03 + totalEnergy * 0.97, 0.03, 1.0)
-    const fadeRate = targetTrail > smoothTrailLength ? 0.35 : 0.12
-    smoothTrailLength = THREE.MathUtils.lerp(smoothTrailLength, targetTrail, fadeRate)
-    uniforms.uTrailLength.value = smoothTrailLength
-
-    // 4. Arrastre perpendicular a la vista de la camara
+    // 3. Arrastre de la estela perpendicular a la camara
     webgl.camera.getWorldDirection(forwardDir)
     forwardDir.y = 0
     if (forwardDir.lengthSq() < 0.0001) forwardDir.set(0, 0, 1)
@@ -520,8 +531,9 @@ function createRibbonsGeometry(
   }
 
   function setDrawDensity(value: number) {
-    if (Math.abs(drawDensity - value) > 0.005) {
+    if (drawDensity !== value) {
       drawDensity = value
+
       const numStrokes = Math.floor(numEdges * value)
       geometry.setDrawRange(0, numStrokes * numSeguments * 6)
     }
@@ -536,21 +548,12 @@ function customizeRibbonsShader(shader: THREE.Shader) {
 
       uniform sampler2D uPositionHistoryMap;
       uniform vec2 uHistoryMapSize;
-      uniform float uNumFrames;
-      uniform float uTrailLength;
 
       vec2 texCoordAt(int index, in vec2 size) {
         return vec2(
           float(index % int(size.x)) / size.x,
           float(index / int(size.x)) / size.y
         );
-      }
-
-      int remapHistoryIndex(float rawIdx) {
-        float baseVertex = floor(rawIdx / uNumFrames);
-        float frameOffset = mod(rawIdx, uNumFrames);
-        float scaledFrame = floor(frameOffset * clamp(uTrailLength, 0.02, 1.0));
-        return int(baseVertex * uNumFrames + scaledFrame);
       }
     `
   )
@@ -561,7 +564,7 @@ function customizeRibbonsShader(shader: THREE.Shader) {
 
       vec3 worldPos0 = texture2D(
         uPositionHistoryMap,
-        texCoordAt(remapHistoryIndex(position.x), uHistoryMapSize)
+        texCoordAt(int(position.x), uHistoryMapSize)
       ).xyz;
     `
   )
@@ -572,14 +575,13 @@ function customizeRibbonsShader(shader: THREE.Shader) {
 
       vec3 worldPos1 = texture2D(
         uPositionHistoryMap,
-        texCoordAt(remapHistoryIndex(position.y), uHistoryMapSize)
+        texCoordAt(int(position.y), uHistoryMapSize)
       ).xyz;
       vec3 worldPos2 = texture2D(
         uPositionHistoryMap,
-        texCoordAt(remapHistoryIndex(position.z), uHistoryMapSize)
+        texCoordAt(int(position.z), uHistoryMapSize)
       ).xyz;
-      vec3 crossProd = cross(worldPos1 - worldPos0, worldPos2 - worldPos0);
-      objectNormal = length(crossProd) > 0.000001 ? normalize(crossProd) : vec3(0.0, 1.0, 0.0);
+      objectNormal = normalize(cross(worldPos1 - worldPos0, worldPos2 - worldPos0));
     `
   )
   shader.vertexShader = shader.vertexShader.replace(
