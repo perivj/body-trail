@@ -153,7 +153,7 @@ function addMain() {
   const { geometry: ribbonGeometry, setDrawDensity: setRibbonsDensity } =
     createRibbonsGeometry(vertexStore.geometry, positionHistoryPass.numFrames)
 
-  setRibbonsDensity(0.85)
+  setRibbonsDensity(0.5)
 
   const uniforms = {
     uPositionHistoryMap: {
@@ -218,7 +218,7 @@ function addMain() {
       webgl.orbitControls.autoRotateSpeed = 0.2 + totalEnergy * 6.5
     }
 
-    // 3. Longitud de estela
+    // 3. Longitud de estela continua (efecto acordeon sin cortar triangulos)
     const targetTrail = THREE.MathUtils.clamp(0.03 + totalEnergy * 0.97, 0.03, 1.0)
     const fadeRate = targetTrail > smoothTrailLength ? 0.35 : 0.12
     smoothTrailLength = THREE.MathUtils.lerp(smoothTrailLength, targetTrail, fadeRate)
@@ -539,13 +539,18 @@ function customizeRibbonsShader(shader: THREE.Shader) {
       uniform float uNumFrames;
       uniform float uTrailLength;
 
-      varying float vTrailAlpha;
-
       vec2 texCoordAt(int index, in vec2 size) {
         return vec2(
           float(index % int(size.x)) / size.x,
           float(index / int(size.x)) / size.y
         );
+      }
+
+      int remapHistoryIndex(float rawIdx) {
+        float baseVertex = floor(rawIdx / uNumFrames);
+        float frameOffset = mod(rawIdx, uNumFrames);
+        float scaledFrame = floor(frameOffset * clamp(uTrailLength, 0.02, 1.0));
+        return int(baseVertex * uNumFrames + scaledFrame);
       }
     `
   )
@@ -554,19 +559,9 @@ function customizeRibbonsShader(shader: THREE.Shader) {
     /* glsl */ `
       #include <uv_vertex>
 
-      float f0 = mod(position.x, uNumFrames);
-      float f1 = mod(position.y, uNumFrames);
-      float f2 = mod(position.z, uNumFrames);
-      float maxFrame = max(f0, max(f1, f2));
-      float frameAge = maxFrame / max(uNumFrames - 1.0, 1.0);
-
-      float bodyMask = 1.0 - smoothstep(0.0, 0.04, frameAge);
-      float trailMask = 1.0 - smoothstep(max(0.0, uTrailLength - 0.1), uTrailLength + 0.02, frameAge);
-      vTrailAlpha = max(bodyMask, trailMask);
-
       vec3 worldPos0 = texture2D(
         uPositionHistoryMap,
-        texCoordAt(int(position.x), uHistoryMapSize)
+        texCoordAt(remapHistoryIndex(position.x), uHistoryMapSize)
       ).xyz;
     `
   )
@@ -577,13 +572,14 @@ function customizeRibbonsShader(shader: THREE.Shader) {
 
       vec3 worldPos1 = texture2D(
         uPositionHistoryMap,
-        texCoordAt(int(position.y), uHistoryMapSize)
+        texCoordAt(remapHistoryIndex(position.y), uHistoryMapSize)
       ).xyz;
       vec3 worldPos2 = texture2D(
         uPositionHistoryMap,
-        texCoordAt(int(position.z), uHistoryMapSize)
+        texCoordAt(remapHistoryIndex(position.z), uHistoryMapSize)
       ).xyz;
-      objectNormal = normalize(cross(worldPos1 - worldPos0, worldPos2 - worldPos0));
+      vec3 crossProd = cross(worldPos1 - worldPos0, worldPos2 - worldPos0);
+      objectNormal = length(crossProd) > 0.000001 ? normalize(crossProd) : vec3(0.0, 1.0, 0.0);
     `
   )
   shader.vertexShader = shader.vertexShader.replace(
@@ -592,22 +588,6 @@ function customizeRibbonsShader(shader: THREE.Shader) {
       #include <begin_vertex>
 
       transformed = worldPos0;
-    `
-  )
-
-  shader.fragmentShader = shader.fragmentShader.replace(
-    '#include <common>',
-    /* glsl */ `
-      #include <common>
-      varying float vTrailAlpha;
-    `
-  )
-  shader.fragmentShader = shader.fragmentShader.replace(
-    '#include <dithering_fragment>',
-    /* glsl */ `
-      #include <dithering_fragment>
-      gl_FragColor.a *= vTrailAlpha;
-      if (gl_FragColor.a < 0.5) discard;
     `
   )
 }
