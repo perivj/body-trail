@@ -42,17 +42,14 @@ window.setSpeed = (speed = 0) => {
 }
 
 const webgl = new Experience({
+  clearColor: '#ffd9cf',
   renderer: {
     canvas: document.querySelector('canvas.webgl') as HTMLCanvasElement,
-    alpha: true,
   },
   orbitControls: true,
   stats: isDebug,
   gui: isDebug,
 })
-
-webgl.renderer.setClearColor(0x000000, 0)
-webgl.scene.background = null
 
 const loadingElement = document.querySelector('.loading') as HTMLDivElement
 if (loadingElement) {
@@ -64,16 +61,9 @@ const modelKey = assets.queue('./models/carla.glb', (key) => {
 })
 
 assets.loadQueued().then(() => {
-  /**
-   * Renderer
-   */
   webgl.renderer.toneMapping = THREE.ACESFilmicToneMapping
   webgl.renderer.toneMappingExposure = 3.6
-  webgl.renderer.setClearColor(0x000000, 0)
 
-  /**
-   * Camera
-   */
   webgl.camera.fov = 35
   webgl.camera.near = 0.1
   webgl.camera.far = 15
@@ -115,18 +105,12 @@ assets.loadQueued().then(() => {
   addMain()
   addLights()
 
-  /**
-   * Toggle animation
-   */
   window.addEventListener('keyup', (event) => {
     if (event.key === ' ') {
       webgl.isAnimationActive = !webgl.isAnimationActive
     }
   })
 
-  /**
-   * Start render loop
-   */
   setTimeout(() => {
     if (loadingElement) {
       loadingElement.style.visibility = 'hidden'
@@ -164,8 +148,7 @@ function addMain() {
   const { geometry: ribbonGeometry, setDrawDensity: setRibbonsDensity } =
     createRibbonsGeometry(vertexStore.geometry, positionHistoryPass.numFrames)
 
-  const drawAmount = { value: 0.5 }
-  setRibbonsDensity(drawAmount.value)
+  setRibbonsDensity(0.5)
 
   const uniforms = {
     uPositionHistoryMap: {
@@ -225,17 +208,14 @@ function addMain() {
 
     const totalEnergy = THREE.MathUtils.clamp(smoothSpeed + audioState.punch * 0.85, 0.0, 2.5)
 
-    // 1. Velocidad de baile
     mixer.timeScale = 0.12 + totalEnergy * 0.85
     mixer.update(safeDelta)
     vertexStore.update()
 
-    // 2. Giro de camara libre + audiorreactivo
     if (webgl.orbitControls) {
       webgl.orbitControls.autoRotateSpeed = 0.2 + totalEnergy * 6.5
     }
 
-    // 3. Arrastre de la estela perpendicular a la camara
     webgl.camera.getWorldDirection(forwardDir)
     forwardDir.y = 0
     if (forwardDir.lengthSq() < 0.0001) forwardDir.set(0, 0, 1)
