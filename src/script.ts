@@ -153,7 +153,7 @@ function addMain() {
   const { geometry: ribbonGeometry, setDrawDensity: setRibbonsDensity } =
     createRibbonsGeometry(vertexStore.geometry, positionHistoryPass.numFrames)
 
-  setRibbonsDensity(0.5)
+  setRibbonsDensity(1)
 
   const uniforms = {
     uPositionHistoryMap: {
