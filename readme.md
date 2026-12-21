@@ -1,6 +1,6 @@
 # Body Trail
 
-[Demo] [[Demo](https://www.youtube.com/watch?v=poaikwOl6oM)/]())
+[Demo](https://www.youtube.com/watch?v=poaikwOl6oM)/]())
 
 ## Setup
 
