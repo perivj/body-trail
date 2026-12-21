@@ -19,31 +19,26 @@ if (WebGL.isWebGL2Available() === false) {
   throw new Error('Your graphics card does not seem to support WebGL 2')
 }
 
-// Estado global controlado desde TouchDesigner
 const audioState = {
-  bass: 0,      // 0 a 1: controla explosion/expansion de cintas y densidad
-  mid: 0,       // 0 a 1: controla estiramiento/viento de la estela
-  high: 0,      // 0 a 1: controla brillo / metalness / velocidad extra
-  speed: 1.0,   // multiplicador base de velocidad de baile
-  animIndex: 2, // 0: FastRun, 1: Dancing, 2: NorthernSoulSpinCombo
+  speed: 0.0,
+  prevSpeed: 0.0,
+  punch: 0.0,
+  animIndex: 2,
 }
 
 declare global {
   interface Window {
-    setAudio: (bass: number, mid?: number, high?: number) => void
-    setAnim: (index: number) => void
     setSpeed: (speed: number) => void
+    setAnim: (index: number) => void
   }
 }
 
-window.setAudio = (bass = 0, mid = 0, high = 0) => {
-  audioState.bass = bass
-  audioState.mid = mid
-  audioState.high = high
-}
-
-window.setSpeed = (speed = 1.0) => {
-  audioState.speed = speed
+window.setSpeed = (speed = 0) => {
+  const clamped = THREE.MathUtils.clamp(speed, 0.0, 2.5)
+  const rise = Math.max(0, clamped - audioState.prevSpeed)
+  audioState.punch = Math.min(2.0, audioState.punch + rise * 4.5)
+  audioState.prevSpeed = clamped
+  audioState.speed = clamped
 }
 
 const webgl = new Experience({
@@ -54,10 +49,9 @@ const webgl = new Experience({
   },
   orbitControls: true,
   stats: isDebug,
-  gui: isDebug, // Solo muestra controles si agregas ?debug a la URL
+  gui: isDebug,
 })
 
-// Fondo transparente real para TouchDesigner
 webgl.renderer.setClearColor(0x000000, 0)
 webgl.scene.background = null
 
@@ -71,43 +65,58 @@ const modelKey = assets.queue('./models/carla.glb', (key) => {
 })
 
 assets.loadQueued().then(() => {
-  /**
-   * Renderer
-   */
   webgl.renderer.toneMapping = THREE.ACESFilmicToneMapping
   webgl.renderer.toneMappingExposure = 3.6
   webgl.renderer.setClearColor(0x000000, 0)
 
-  /**
-   * Camera
-   */
   webgl.camera.fov = 35
   webgl.camera.near = 0.1
-  webgl.camera.far = 15
+  webgl.camera.far = 20
   webgl.camera.updateProjectionMatrix()
-  webgl.camera.position.set(-4, 0, 0)
+  webgl.camera.position.set(-4, 0.8, 0)
   webgl.orbitControls!.target.y = 1
-  webgl.orbitControls!.minDistance = 1
-  webgl.orbitControls!.maxDistance = 6
+  webgl.orbitControls!.minDistance = 0.5
+  webgl.orbitControls!.maxDistance = 12
   webgl.orbitControls!.minPolarAngle = 0
   webgl.orbitControls!.maxPolarAngle = Math.PI / 2 + 0.15
   webgl.orbitControls!.enableDamping = true
+  webgl.orbitControls!.enableZoom = true
+  webgl.orbitControls!.enableRotate = true
+  webgl.orbitControls!.enablePan = true
+  webgl.orbitControls!.autoRotate = true
+  webgl.orbitControls!.autoRotateSpeed = 0.5
+
+  // Respaldo directo de zoom con rueda del mouse para TouchDesigner Web Render
+  const canvasEl = webgl.renderer.domElement
+  canvasEl.addEventListener(
+    'wheel',
+    (e) => {
+      e.preventDefault()
+      const controls = webgl.orbitControls
+      if (!controls) return
+      const offset = webgl.camera.position.clone().sub(controls.target)
+      const zoomFactor = e.deltaY > 0 ? 1.08 : 0.92
+      const newDist = THREE.MathUtils.clamp(
+        offset.length() * zoomFactor,
+        controls.minDistance,
+        controls.maxDistance
+      )
+      offset.setLength(newDist)
+      webgl.camera.position.copy(controls.target).add(offset)
+      controls.update()
+    },
+    { passive: false }
+  )
 
   addMain()
   addLights()
 
-  /**
-   * Toggle animation con barra espaciadora
-   */
   window.addEventListener('keyup', (event) => {
     if (event.key === ' ') {
       webgl.isAnimationActive = !webgl.isAnimationActive
     }
   })
 
-  /**
-   * Start render loop
-   */
   setTimeout(() => {
     if (loadingElement) {
       loadingElement.style.visibility = 'hidden'
@@ -132,7 +141,6 @@ function addMain() {
   mixer.timeScale = 1
   mixer.clipAction(glbRoot.animations[audioState.animIndex]).play()
 
-  // Funcion global para cambiar de paso de baile desde TouchDesigner
   window.setAnim = (index: number) => {
     const safeIndex = Math.max(0, Math.min(glbRoot.animations.length - 1, Math.floor(index)))
     if (audioState.animIndex !== safeIndex) {
@@ -146,7 +154,7 @@ function addMain() {
   const { geometry: ribbonGeometry, setDrawDensity: setRibbonsDensity } =
     createRibbonsGeometry(vertexStore.geometry, positionHistoryPass.numFrames)
 
-  setRibbonsDensity(0.55)
+  setRibbonsDensity(0.85)
 
   const uniforms = {
     uPositionHistoryMap: {
@@ -158,8 +166,11 @@ function addMain() {
         positionHistoryPass.mapHeight
       ),
     },
-    uAudioExplode: {
-      value: 0.0,
+    uNumFrames: {
+      value: positionHistoryPass.numFrames,
+    },
+    uTrailLength: {
+      value: 0.03,
     },
   }
 
@@ -170,6 +181,7 @@ function addMain() {
       roughness: 0.0,
       envMapIntensity: 0.4,
       map: vertexStore.diffuseMap,
+      transparent: true,
       side: THREE.DoubleSide,
     }),
     uniforms,
@@ -182,44 +194,54 @@ function addMain() {
   const mouse3D = createMouse3D()
   mouse3D.setPosition(new THREE.Vector3(0, 0, 1))
 
+  let smoothSpeed = 0.0
+  let smoothTrailLength = 0.03
+  const forwardDir = new THREE.Vector3()
+  const tangentDir = new THREE.Vector3()
+
   webgl.events.tick.on((deltaTime) => {
     mouse3D.update(deltaTime)
 
-    // 1. Velocidad de baile modulada con el audio
-    mixer.timeScale = audioState.speed + audioState.bass * 0.65
-    mixer.update(deltaTime)
+    const safeDelta = Math.min(deltaTime, 0.05)
+
+    const curvedInput = Math.pow(audioState.speed, 1.5)
+    smoothSpeed = THREE.MathUtils.lerp(smoothSpeed, curvedInput, 0.2)
+    audioState.punch = THREE.MathUtils.lerp(audioState.punch, 0.0, 0.14)
+
+    const totalEnergy = THREE.MathUtils.clamp(smoothSpeed + audioState.punch * 0.85, 0.0, 2.5)
+
+    // 1. Velocidad de baile
+    mixer.timeScale = 0.08 + totalEnergy * 0.9
+    mixer.update(safeDelta)
     vertexStore.update()
 
-    // 2. Densidad de cintas reactiva al Bass (entre 0.35 y 1.0)
-    const targetDensity = THREE.MathUtils.clamp(0.35 + audioState.bass * 0.65, 0.2, 1.0)
-    setRibbonsDensity(targetDensity)
+    // 2. Giro de camara mediante OrbitControls
+    if (webgl.orbitControls) {
+      webgl.orbitControls.autoRotateSpeed = 0.2 + totalEnergy * 6.5
+    }
 
-    // 3. Explosion / expansion de vertices en los golpes de sub-grave
-    uniforms.uAudioExplode.value = THREE.MathUtils.lerp(
-      uniforms.uAudioExplode.value,
-      audioState.bass * 0.18,
-      0.35
-    )
+    // 3. Longitud de estela
+    const targetTrail = THREE.MathUtils.clamp(0.03 + totalEnergy * 0.97, 0.03, 1.0)
+    const fadeRate = targetTrail > smoothTrailLength ? 0.35 : 0.12
+    smoothTrailLength = THREE.MathUtils.lerp(smoothTrailLength, targetTrail, fadeRate)
+    uniforms.uTrailLength.value = smoothTrailLength
 
-    // 4. Brillo / reflejo reactivo a los agudos (High)
-    material.envMapIntensity = 0.4 + audioState.high * 2.5
+    // 4. Arrastre perpendicular a la vista de la camara
+    webgl.camera.getWorldDirection(forwardDir)
+    forwardDir.y = 0
+    if (forwardDir.lengthSq() < 0.0001) forwardDir.set(0, 0, 1)
+    forwardDir.normalize()
+    tangentDir.set(-forwardDir.z, 0, forwardDir.x)
 
-    // 5. Estiramiento de la estela reactivo a los medios (Mid)
     const shift = positionHistoryPass.uniforms.uShift.value
-    shift.copy(mouse3D.position)
-    const windMultiplier = 1.0 + audioState.mid * 2.5
-    shift.multiplyScalar(-0.05 * deltaTime * 60 * windMultiplier)
-    shift.y = 0
+    shift.copy(tangentDir)
+    shift.multiplyScalar(0.05 * safeDelta * 60 * totalEnergy)
     positionHistoryPass.update()
-
-    mesh.position.set(mouse3D.smoothPosition.x, 0, mouse3D.smoothPosition.z)
-    mesh.position.multiplyScalar(0.5)
 
     uniforms.uPositionHistoryMap.value = positionHistoryPass.getCurrentMap()
   })
 }
 
-//----------------------------------------------------------
 function prepareSkinnedMeshSampler(model: THREE.Group) {
   let skinnedMesh: THREE.SkinnedMesh = null!
   model.traverse((child) => {
@@ -319,7 +341,6 @@ function createVertexStore(geometry: THREE.BufferGeometry) {
   }
 }
 
-//----------------------------------------------------------
 type HistoryPassOptions = {
   numFrames: number
   mapWidth?: number
@@ -415,7 +436,6 @@ function createHistoryPass({
   }
 }
 
-//----------------------------------------------------------
 function createRibbonsGeometry(
   srcGeometry: THREE.BufferGeometry,
   numFrames: number
@@ -518,7 +538,10 @@ function customizeRibbonsShader(shader: THREE.Shader) {
 
       uniform sampler2D uPositionHistoryMap;
       uniform vec2 uHistoryMapSize;
-      uniform float uAudioExplode;
+      uniform float uNumFrames;
+      uniform float uTrailLength;
+
+      varying float vTrailAlpha;
 
       vec2 texCoordAt(int index, in vec2 size) {
         return vec2(
@@ -532,6 +555,16 @@ function customizeRibbonsShader(shader: THREE.Shader) {
     '#include <uv_vertex>',
     /* glsl */ `
       #include <uv_vertex>
+
+      float f0 = mod(position.x, uNumFrames);
+      float f1 = mod(position.y, uNumFrames);
+      float f2 = mod(position.z, uNumFrames);
+      float maxFrame = max(f0, max(f1, f2));
+      float frameAge = maxFrame / max(uNumFrames - 1.0, 1.0);
+
+      float bodyMask = 1.0 - smoothstep(0.0, 0.04, frameAge);
+      float trailMask = 1.0 - smoothstep(max(0.0, uTrailLength - 0.1), uTrailLength + 0.02, frameAge);
+      vTrailAlpha = max(bodyMask, trailMask);
 
       vec3 worldPos0 = texture2D(
         uPositionHistoryMap,
@@ -560,13 +593,27 @@ function customizeRibbonsShader(shader: THREE.Shader) {
     /* glsl */ `
       #include <begin_vertex>
 
-      // Expansion reactiva al audio sobre la normal de la cinta
-      transformed = worldPos0 + objectNormal * uAudioExplode;
+      transformed = worldPos0;
+    `
+  )
+
+  shader.fragmentShader = shader.fragmentShader.replace(
+    '#include <common>',
+    /* glsl */ `
+      #include <common>
+      varying float vTrailAlpha;
+    `
+  )
+  shader.fragmentShader = shader.fragmentShader.replace(
+    '#include <dithering_fragment>',
+    /* glsl */ `
+      #include <dithering_fragment>
+      gl_FragColor.a *= vTrailAlpha;
+      if (gl_FragColor.a < 0.05) discard;
     `
   )
 }
 
-//----------------------------------------------------------
 function createMouse3D(lerpFactor = 0.1) {
   const { camera, pointer, events } = webgl
   const position = new THREE.Vector3(0, 0, 0.8)
@@ -605,62 +652,3 @@ function createMouse3D(lerpFactor = 0.1) {
     smoothPosition.copy(newPosition)
   }
 }
-
-
-================================================================================
-2. ARCHIVO: src/index.html (Dejar limpio sin creditos ni carteles)
-================================================================================
-
-<!DOCTYPE html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Body Trail</title>
-  </head>
-  <body>
-    <canvas class="webgl"></canvas>
-    <div class="loading"></div>
-  </body>
-</html>
-
-
-================================================================================
-3. ARCHIVO: src/style.css (Asegurar fondo transparente)
-================================================================================
-
-* {
-  margin: 0;
-  padding: 0;
-}
-
-html,
-body {
-  overflow: hidden;
-  background: transparent !important;
-}
-
-.webgl {
-  position: fixed;
-  top: 0;
-  left: 0;
-  outline: none;
-  background: transparent !important;
-}
-
-
-================================================================================
-4. TOUCHDESIGNER: Codigo Python para el CHOP Execute DAT (Value Change: On)
-================================================================================
-
-def onValueChange(channel, sampleIndex, val, prev):
-	chop = channel.owner
-	bass = chop['bass'] if chop['bass'] else 0.0
-	mid  = chop['mid']  if chop['mid']  else 0.0
-	high = chop['high'] if chop['high'] else 0.0
-	
-	wb = op('Body_Trail')
-	if wb:
-		wb.par.Javascript = f"if(window.setAudio) window.setAudio({bass:.3f}, {mid:.3f}, {high:.3f});"
-		wb.par.Sendjavascript.pulse()
-	return
