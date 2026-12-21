@@ -86,7 +86,6 @@ assets.loadQueued().then(() => {
   webgl.orbitControls!.autoRotate = true
   webgl.orbitControls!.autoRotateSpeed = 0.5
 
-  // Respaldo directo de zoom con rueda del mouse para TouchDesigner Web Render
   const canvasEl = webgl.renderer.domElement
   canvasEl.addEventListener(
     'wheel',
@@ -181,7 +180,6 @@ function addMain() {
       roughness: 0.0,
       envMapIntensity: 0.4,
       map: vertexStore.diffuseMap,
-      transparent: true,
       side: THREE.DoubleSide,
     }),
     uniforms,
@@ -609,7 +607,7 @@ function customizeRibbonsShader(shader: THREE.Shader) {
     /* glsl */ `
       #include <dithering_fragment>
       gl_FragColor.a *= vTrailAlpha;
-      if (gl_FragColor.a < 0.05) discard;
+      if (gl_FragColor.a < 0.5) discard;
     `
   )
 }
